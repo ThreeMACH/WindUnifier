@@ -54,14 +54,11 @@ namespace WindUnifier
         private static MethodInfo kwpWx3dPoint;
 
         // 0.4.0 wind-source fallback: KWP's public climate API (preferred) and the
-        // legacy climate_data entry points kept for older KWP builds.
+        // legacy climate_data.getWind entry point kept for older KWP builds.
         private static Type kwpClimateApi;
         private static MethodInfo kwpApiU;
         private static MethodInfo kwpApiV;
         private static MethodInfo kwpApiW;
-        private static MethodInfo kwpClimU2;
-        private static MethodInfo kwpClimV2;
-        private static MethodInfo kwpClimW2;
         private static bool kwpClimateWarned;
 
         // FAR slot handover: remember what was installed before the first takeover.
@@ -153,7 +150,6 @@ namespace WindUnifier
         {
             if (kwpApiU != null && kwpApiV != null && kwpApiW != null) return "climate_api";
             if (kwpGetWind != null) return "getWind";
-            if (kwpClimU2 != null && kwpClimV2 != null && kwpClimW2 != null) return "uwind2";
             return "none";
         }
 
@@ -175,8 +171,7 @@ namespace WindUnifier
             get
             {
                 return (kwpApiU != null && kwpApiV != null && kwpApiW != null)
-                       || kwpGetWind != null
-                       || (kwpClimU2 != null && kwpClimV2 != null && kwpClimW2 != null);
+                       || kwpGetWind != null;
             }
         }
 
@@ -231,12 +226,6 @@ namespace WindUnifier
                 if (kwpClim == null) return;
                 kwpGetWind = kwpClim.GetMethod("getWind", new[] { typeof(double), typeof(double), typeof(double) });
                 kwpGetWx2d = kwpClim.GetMethod("getAmbientWx2D", new[] { typeof(double), typeof(double) });
-
-                // Last-resort KWP fallback: climate_data.uwind(alt, ut) / vwind / zwind.
-                Type[] two = { typeof(double), typeof(double) };
-                kwpClimU2 = kwpClim.GetMethod("uwind", two);
-                kwpClimV2 = kwpClim.GetMethod("vwind", two);
-                kwpClimW2 = kwpClim.GetMethod("zwind", two);
             });
 
             TryResolve("KWP.wx3D", delegate
@@ -611,13 +600,6 @@ namespace WindUnifier
                         wUp = ReadNumber(wx, "w", "zwind", "windW");
                         got = true;
                     }
-                }
-                else if (kwpClimU2 != null && kwpClimV2 != null && kwpClimW2 != null)
-                {
-                    u = Convert.ToDouble(kwpClimU2.Invoke(null, new object[] { alt, ut }));
-                    v = Convert.ToDouble(kwpClimV2.Invoke(null, new object[] { alt, ut }));
-                    wUp = Convert.ToDouble(kwpClimW2.Invoke(null, new object[] { alt, ut }));
-                    got = true;
                 }
 
                 if (!got) return Vector3.zero;

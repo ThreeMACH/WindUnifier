@@ -43,8 +43,10 @@ Details:
 - **NW missing, KWP present**: `climate_api.uwind/vwind/zwind(lat, lon, alt, ut)` is called with
   latitude/longitude in **degrees** and altitude in **metres**; the ENU result is converted to
   world space with the local east/north basis. Older KWP builds that lack `climate_api` fall back
-  to `climate_data.getWind(lat, lon, alt)` (`wx_wind`), then to the two-argument
-  `climate_data.uwind/vwind/zwind(alt, ut)`.
+  to `climate_data.getWind(lat, lon, alt)` (`wx_wind`). `climate_data` has no 2-argument
+  `uwind/vwind/zwind`; if a third rung is ever wanted, use
+  `climate_data.getAmbientWx3D(lat, lon, alt)`, not the 2-argument `weather_api.uwind(alt, ut)`
+  (that is a point forecast for the last launch site, with no lat/lon).
 - **Neither NW nor KWP**: `UnifiedWind()` returns zero, but the FAR slot is **not** taken over.
   A missing wind mod therefore cannot zero the wind that FAR or another mod provides.
 - KWP climate data exists for **Kerbin only**; `onlyKerbin = true` keeps other bodies untouched.
@@ -114,7 +116,7 @@ Look for these lines in `KSP.log`:
 `sources` fields:
 
 - `nw=True/False` — NaturalWeather `Bridge.Wind` found.
-- `kwp=climate_api | getWind | uwind2 | none` — best KWP fallback available.
+- `kwp=climate_api | getWind | none` — best KWP fallback available.
 - `far=True/False` — FAR `SetWindFunction` slot found.
 - `nf=True/False` — Nature's Fury weather type found.
 - `eve=True/False` — EVE clouds manager found.
