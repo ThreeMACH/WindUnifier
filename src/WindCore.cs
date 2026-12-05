@@ -454,11 +454,16 @@ namespace WindUnifier
                 if (Cfg.onlyKerbin && !string.Equals(body.bodyName, "Kerbin", StringComparison.Ordinal))
                     return Vector3.zero;
 
-                double latRad, lonRad, alt;
-                body.GetLatLonAlt((Vector3d)position, out latRad, out lonRad, out alt);
+                // KSP 1.12 的 GetLatLonAlt 已经返回**度数**（Assembly-CSharp: lat = asin(rPos.z)*180/pi）。
+                // KWP 的 climate_api.uwind(lat, lon, alt, ut) 也吃度数；而 GetWorldSurfacePosition /
+                // GetSurfaceNVector（EnuBasis 内）吃**弧度**。因此这里必须先按度收、再各自换算：
+                // 旧代码把度数又乘了 180/pi（经度 -74.56° → -4273°），KWP 在错误格点取值，
+                // 风向量变成 250–300 m/s 的垃圾值；EnuBasis 也拿到了「度当弧度」的基。
+                double latDeg, lonDeg, alt;
+                body.GetLatLonAlt((Vector3d)position, out latDeg, out lonDeg, out alt);
 
-                double latDeg = latRad * 180.0 / Math.PI;
-                double lonDeg = lonRad * 180.0 / Math.PI;
+                double latRad = latDeg * Math.PI / 180.0;
+                double lonRad = lonDeg * Math.PI / 180.0;
                 double ut = Planetarium.GetUniversalTime();
 
                 double u = 0.0, v = 0.0, wUp = 0.0;
