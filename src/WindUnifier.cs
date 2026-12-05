@@ -11,10 +11,8 @@ namespace WindUnifier
     {
         public bool enabled = true;
         public float weight = 0.55f;          // KWP 气候注入权重（0..1）
-        public float eveCloudGain = 0.25f;    // EVE 云柱增益（0=关）
-        public float eveCloudRef = 3000f;     // 参考云柱厚度 m
-        public float maxBackground = 60f;
-        public float maxTotal = 250f;
+        public float eveCloudGain = 0.25f;    // 穿云增益（0=关）
+        public float maxTotal = 250f;         // 总风上限 m/s；0 = 不限
         public bool debugHud = false;
         public bool onlyKerbin = true;   // KWP climate data is Kerbin-only; do not touch other bodies
 
@@ -33,8 +31,6 @@ namespace WindUnifier
                 ReadBool(n, "enabled", ref s.enabled);
                 ReadFloat(n, "weight", ref s.weight);
                 ReadFloat(n, "eveCloudGain", ref s.eveCloudGain);
-                ReadFloat(n, "eveCloudRef", ref s.eveCloudRef);
-                ReadFloat(n, "maxBackground", ref s.maxBackground);
                 ReadFloat(n, "maxTotal", ref s.maxTotal);
                 ReadBool(n, "debugHud", ref s.debugHud);
                 ReadBool(n, "onlyKerbin", ref s.onlyKerbin);

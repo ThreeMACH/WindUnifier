@@ -31,6 +31,11 @@ namespace WindUnifier
         private static bool loggedOk;
         private static bool cityInjected;
 
+        // Reflection is split into independent steps; a failure in one optional API
+        // must not disable the whole plugin (warn once per step, keep the rest).
+        private static int resolveFail;
+        private static readonly HashSet<string> resolveWarned = new HashSet<string>();
+
         private static Type farAtm;
         private static MethodInfo farSetWind;
         private static FieldInfo farWindField;
@@ -39,6 +44,8 @@ namespace WindUnifier
         private static FieldInfo ovCity;
         private static FieldInfo ovUseCity;
         private static Type cityType;
+        private static Type nwWorld;
+        private static MethodInfo nwCityWeight;
 
         private static Type kwpClim;
         private static MethodInfo kwpGetWind;
@@ -91,6 +98,10 @@ namespace WindUnifier
         private static float cityFailStamp = -1f;
         private static Vector3d cityPos;
 
+        // City injection fades linearly to zero at this radius around the vessel.
+        private const float CityFadeMeters = 200000f;
+        private const double KerbinRadius = 600000.0;
+
         // ---------------------------------------------------------------- init
 
         public static void Shutdown()
@@ -126,6 +137,9 @@ namespace WindUnifier
                           + " eve=" + (evGetList != null)
                           + " slot=" + SlotState()
                           + " patches=" + patchOk + "/" + (patchOk + patchFail));
+                if (resolveFail > 0)
+                    Debug.LogWarning("[WindUnifier] init: " + resolveFail
+                                     + " reflection step(s) failed; continuing with partial sources");
             }
             catch (Exception e)
             {
@@ -173,35 +187,48 @@ namespace WindUnifier
 
         private static void Resolve()
         {
-            farAtm = FindType("FerramAerospaceResearch.FARAtmosphere");
-            if (farAtm != null)
+            TryResolve("FAR", delegate
             {
-                farSetWind = farAtm.GetMethod("SetWindFunction", BindingFlags.Public | BindingFlags.Static);
-                farWindField = farAtm.GetField("windFunction", BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Public);
-            }
+                farAtm = FindType("FerramAerospaceResearch.FARAtmosphere");
+                if (farAtm == null) return;
+                farSetWind = farAtm.GetMethod("SetWindFunction",
+                    BindingFlags.Public | BindingFlags.Static, null,
+                    new[] { typeof(Func<CelestialBody, Part, Vector3, Vector3>) }, null);
+                farWindField = farAtm.GetField("windFunction",
+                    BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Public);
+            });
 
-            ovType = FindType("NaturalWeather.Overrides");
-            cityType = FindType("NaturalWeather.CityWeather");
-            if (ovType != null)
+            TryResolve("NaturalWeather.Overrides", delegate
             {
+                ovType = FindType("NaturalWeather.Overrides");
+                cityType = FindType("NaturalWeather.CityWeather");
+                nwWorld = FindType("NaturalWeather.World");
+                if (ovType == null) return;
                 ovCity = ovType.GetField("City", BindingFlags.Public | BindingFlags.Static);
                 ovUseCity = ovType.GetField("UseCity", BindingFlags.Public | BindingFlags.Static);
-            }
+                // Exact signature: private static float CityWeight(World w, double lat, double lon).
+                if (nwWorld != null)
+                    nwCityWeight = ovType.GetMethod("CityWeight",
+                        BindingFlags.NonPublic | BindingFlags.Static, null,
+                        new[] { nwWorld, typeof(double), typeof(double) }, null);
+            });
 
             // KWP 2.x public API: climate_api.uwind/vwind/zwind(lat, lon, alt, ut),
             // lat/lon in degrees, altitude in metres, u=east, v=north, w=up.
-            kwpClimateApi = FindType("KerbalWeatherProject.climate_api");
-            if (kwpClimateApi != null)
+            TryResolve("KWP.climate_api", delegate
             {
+                kwpClimateApi = FindType("KerbalWeatherProject.climate_api");
+                if (kwpClimateApi == null) return;
                 Type[] four = { typeof(double), typeof(double), typeof(double), typeof(double) };
                 kwpApiU = kwpClimateApi.GetMethod("uwind", four);
                 kwpApiV = kwpClimateApi.GetMethod("vwind", four);
                 kwpApiW = kwpClimateApi.GetMethod("zwind", four);
-            }
+            });
 
-            kwpClim = FindType("KerbalWeatherProject.climate_data");
-            if (kwpClim != null)
+            TryResolve("KWP.climate_data", delegate
             {
+                kwpClim = FindType("KerbalWeatherProject.climate_data");
+                if (kwpClim == null) return;
                 kwpGetWind = kwpClim.GetMethod("getWind", new[] { typeof(double), typeof(double), typeof(double) });
                 kwpGetWx2d = kwpClim.GetMethod("getAmbientWx2D", new[] { typeof(double), typeof(double) });
 
@@ -210,31 +237,63 @@ namespace WindUnifier
                 kwpClimU2 = kwpClim.GetMethod("uwind", two);
                 kwpClimV2 = kwpClim.GetMethod("vwind", two);
                 kwpClimW2 = kwpClim.GetMethod("zwind", two);
-            }
+            });
 
-            Type kwpClimoType = FindType("KerbalWeatherProject.KerbalWxClimo");
-            if (kwpClimoType != null) kwpWx3dClimo = kwpClimoType.GetMethod("getWx3D", Type.EmptyTypes);
-            Type kwpPointType = FindType("KerbalWeatherProject.KerbalWxPoint");
-            if (kwpPointType != null) kwpWx3dPoint = kwpPointType.GetMethod("getWx3D", Type.EmptyTypes);
-
-            Type bridge = FindType("NaturalWeather.Bridge");
-            if (bridge != null) nwBridgeWind = bridge.GetMethod("Wind", new[] { typeof(Vessel) });
-
-            nfWeather = FindType("KSPTornadoWeather") ?? FindType("NaturesFury.KSPTornadoWeather");
-            if (nfWeather != null)
+            TryResolve("KWP.wx3D", delegate
             {
+                Type kwpClimoType = FindType("KerbalWeatherProject.KerbalWxClimo");
+                if (kwpClimoType != null) kwpWx3dClimo = kwpClimoType.GetMethod("getWx3D", Type.EmptyTypes);
+                Type kwpPointType = FindType("KerbalWeatherProject.KerbalWxPoint");
+                if (kwpPointType != null) kwpWx3dPoint = kwpPointType.GetMethod("getWx3D", Type.EmptyTypes);
+            });
+
+            TryResolve("NaturalWeather.Bridge", delegate
+            {
+                Type bridge = FindType("NaturalWeather.Bridge");
+                if (bridge != null)
+                    nwBridgeWind = bridge.GetMethod("Wind", BindingFlags.Public | BindingFlags.Static,
+                        null, new[] { typeof(Vessel) }, null);
+            });
+
+            TryResolve("NatureFury", delegate
+            {
+                nfWeather = FindType("KSPTornadoWeather") ?? FindType("NaturesFury.KSPTornadoWeather");
+                if (nfWeather == null) return;
                 nfCoverField = nfWeather.GetField("CloudCover", BindingFlags.Public | BindingFlags.Static);
                 nfRainField = nfWeather.GetField("Rain", BindingFlags.Public | BindingFlags.Static);
                 nfFreshProp = nfWeather.GetProperty("Fresh", BindingFlags.Public | BindingFlags.Static);
                 nfWindNowField = nfWeather.GetField("WindNow", BindingFlags.Public | BindingFlags.Static);
                 nfWindDirField = nfWeather.GetField("WindDirWorld", BindingFlags.Public | BindingFlags.Static);
                 nfWindDirProp = nfWeather.GetProperty("WindDirWorld", BindingFlags.Public | BindingFlags.Static);
+            });
+
+            TryResolve("NaturalWeather.Weather", delegate
+            {
+                nwWeather = FindType("NaturalWeather.Weather");
+                if (nwWeather != null) nwOn = nwWeather.GetField("On", BindingFlags.Public | BindingFlags.Static);
+            });
+
+            TryResolve("EVE", ResolveEve);
+        }
+
+        /// <summary>Run one reflection step; log a warning once and keep going on failure.</summary>
+        private static void TryResolve(string step, Action action)
+        {
+            try
+            {
+                action();
             }
-
-            nwWeather = FindType("NaturalWeather.Weather");
-            if (nwWeather != null) nwOn = nwWeather.GetField("On", BindingFlags.Public | BindingFlags.Static);
-
-            ResolveEve();
+            catch (Exception e)
+            {
+                resolveFail++;
+                if (resolveWarned.Add(step))
+                {
+                    Exception inner = e is TargetInvocationException && e.InnerException != null
+                        ? e.InnerException : e;
+                    Debug.LogWarning("[WindUnifier] resolve step '" + step + "' failed (continuing): "
+                                     + inner.GetType().Name + ": " + inner.Message);
+                }
+            }
         }
 
         private static float lastEveTry = -1f;
@@ -244,9 +303,13 @@ namespace WindUnifier
             if (evGetList != null) return;
             Type evMgr = FindType("Atmosphere.CloudsManager");
             if (evMgr == null) return;
-            evGetList = evMgr.GetMethod("GetObjectList", BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy);
+            // EVE: public static List<T> GetObjectList() — zero parameters.
+            evGetList = evMgr.GetMethod("GetObjectList",
+                BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy,
+                null, Type.EmptyTypes, null);
             if (evGetList == null && evMgr.BaseType != null)
-                evGetList = evMgr.BaseType.GetMethod("GetObjectList", BindingFlags.Public | BindingFlags.Static);
+                evGetList = evMgr.BaseType.GetMethod("GetObjectList",
+                    BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
             if (evGetList != null) Debug.Log("[WindUnifier] EVE clouds bound: " + evGetList.DeclaringType.Name);
         }
 
@@ -259,11 +322,8 @@ namespace WindUnifier
             if (farSetWind != null)
                 SafePatch(farSetWind, null, Hm("SetWindPostfix"));
 
-            if (ovType != null)
-            {
-                MethodInfo cw = ovType.GetMethod("CityWeight", BindingFlags.NonPublic | BindingFlags.Static);
-                if (cw != null) SafePatch(cw, Hm("CityWeightPrefix"), null);
-            }
+            if (nwCityWeight != null)
+                SafePatch(nwCityWeight, Hm("CityWeightPrefix"), null);
 
             if (kwpWx3dClimo != null) SafePatch(kwpWx3dClimo, null, Hm("Wx3DPostfix"));
             if (kwpWx3dPoint != null) SafePatch(kwpWx3dPoint, null, Hm("Wx3DPostfix"));
@@ -307,11 +367,38 @@ namespace WindUnifier
         // ------------------------------------------------------------- patches
 
         // P1: KWP/climate weight for every point (the original only covers New York).
-        private static bool CityWeightPrefix(ref float __result)
+        // One KWP sample is global; fade it out over 200 km so it cannot repaint every weather column.
+        private static bool CityWeightPrefix(double lat, double lon, ref float __result)
         {
             if (!Active || !Cfg.enabled || !cityInjected || ovCity == null || ovCity.GetValue(null) == null) return true;
-            __result = Mathf.Clamp01(Cfg.weight);
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null)
+            {
+                // Legacy behaviour when there is no active vessel to measure from.
+                __result = Mathf.Clamp01(Cfg.weight);
+                return false;
+            }
+            float d = GreatCircleMeters(lat, lon, v.latitude, v.longitude);
+            if (d >= CityFadeMeters)
+            {
+                __result = 0f;
+                return false;
+            }
+            __result = Mathf.Clamp01(Cfg.weight) * (1f - d / CityFadeMeters);
             return false;
+        }
+
+        // Haversine on Kerbin (R = 600 km); allocation-free because this runs per weather column.
+        private static float GreatCircleMeters(double lat1, double lon1, double lat2, double lon2)
+        {
+            const double toRad = Math.PI / 180.0;
+            double dLat = (lat2 - lat1) * toRad;
+            double dLon = (lon2 - lon1) * toRad;
+            double sLat = Math.Sin(dLat * 0.5);
+            double sLon = Math.Sin(dLon * 0.5);
+            double a = sLat * sLat + Math.Cos(lat1 * toRad) * Math.Cos(lat2 * toRad) * sLon * sLon;
+            if (a > 1.0) a = 1.0;
+            return (float)(2.0 * KerbinRadius * Math.Asin(Math.Sqrt(a)));
         }
 
         // P5: whatever KWP/NW sets, force the slot back to the unified function.
@@ -454,12 +541,11 @@ namespace WindUnifier
             float gain = CloudGain(position);
             w *= gain;
 
-            float cap = Mathf.Max(1f, Cfg.maxBackground);
-            float total = Mathf.Max(cap, Cfg.maxTotal);
+            // Single total cap: maxTotal is the only limit (0 = uncapped). The old
+            // two-stage clamp was dead because the second limit was always >= the first.
+            float total = Mathf.Max(0f, Cfg.maxTotal);
             float mag = w.magnitude;
-            if (mag > cap) w *= cap / mag;
-            mag = w.magnitude;
-            if (mag > total) w *= total / mag;
+            if (total > 0f && mag > total) w *= total / mag;
 
             // NaN/Inf 守卫：KWP 云量或插值异常会让 NaN 穿过所有比较（NaN > cap 为 false），
             // 直接污染 FAR 的气动。宁可返回零也不把 NaN 交给物理。
@@ -793,31 +879,48 @@ namespace WindUnifier
 
         private static float CloudGain(Vector3 pos)
         {
-            if (Cfg.eveCloudGain <= 0f || cloudBroken) return 1f;
+            if (Cfg.eveCloudGain <= 0f) return 1f;
             float now = Time.realtimeSinceStartup;
             if (now - cloudStamp < 1f) return cloudGain;
             cloudStamp = now;
-            cloudGain = cloudBroken
-                ? 1f + Cfg.eveCloudGain * Mathf.Clamp01(lastCloudCover)   // fallback: KWP climatological cloud cover
-                : ComputeCloudGain(pos);
+
+            // cloudBroken means EVE cannot be sampled at all: always use KWP cover.
+            if (cloudBroken)
+            {
+                cloudGain = KwpCloudGain();
+                return cloudGain;
+            }
+
+            bool inBand;
+            bool sampled = SampleEveBand(pos, out inBand);
+            if (sampled && inBand)
+                cloudGain = 1f + Cfg.eveCloudGain;
+            else
+                cloudGain = KwpCloudGain();
             return cloudGain;
+        }
+
+        // EVE sampling unavailable: linear bonus from KWP climatological cloud cover.
+        private static float KwpCloudGain()
+        {
+            return 1f + Cfg.eveCloudGain * Mathf.Clamp01(lastCloudCover);
         }
 
         // EVE cloud textures are GPU-only (isReadable=false), so SampleCoverage always throws.
         // Use the read-only layer altitude band + KWP climatological cloud cover instead.
-        private static float ComputeCloudGain(Vector3 pos)
+        private static bool SampleEveBand(Vector3 pos, out bool inBand)
         {
-            if (evGetList == null) return 1f + Cfg.eveCloudGain * Mathf.Clamp01(lastCloudCover);
+            inBand = false;
+            if (evGetList == null) return false;
             try
             {
                 Vessel v = FlightGlobals.ActiveVessel;
-                if (v == null || v.mainBody == null) return 1f;
+                if (v == null || v.mainBody == null) return false;
 
                 object list = evGetList.Invoke(null, null);
                 IEnumerable en = list as IEnumerable;
-                if (en == null) return 1f;
+                if (en == null) return false;
 
-                bool inBand = false;
                 foreach (object layer in en)
                 {
                     if (layer == null) continue;
@@ -846,8 +949,7 @@ namespace WindUnifier
 
                 lastEveCover = inBand ? 1f : 0f;
                 cloudFail = 0;
-                float cov = Mathf.Max(lastCloudCover, lastEveCover);
-                return 1f + Cfg.eveCloudGain * Mathf.Clamp01(cov);
+                return true;
             }
             catch (Exception e)
             {
@@ -858,7 +960,7 @@ namespace WindUnifier
                     Exception inner = e.InnerException != null ? e.InnerException : e;
                     Debug.LogWarning("[WindUnifier] EVE layer scan disabled after 5 failures: " + inner.GetType().Name + ": " + inner.Message);
                 }
-                return 1f;
+                return false;
             }
         }
         private static Vector3 sphereCenter(object layer, Type lt, Vessel v)
@@ -889,7 +991,7 @@ namespace WindUnifier
                     if (evGetList == null && Time.realtimeSinceStartup - lastEveTry > 60f)
                     {
                         lastEveTry = Time.realtimeSinceStartup;
-                        ResolveEve();
+                        TryResolve("EVE", ResolveEve);
                     }
                     if (InFlight)
                     {

@@ -13,11 +13,11 @@ Harmony patches and reflection, and every optional source is probed before use.
 | **Single aerodynamic wind** | Patches `FARAtmosphere.SetWindFunction`; the FAR slot always points at `WindCore.UnifiedWind` while a source is available. A 1 s watchdog repairs the slot if KWP/NW overwrite it. |
 | **Wind source fallback** | `NaturalWeather.Bridge.Wind` first; if it is absent or returns zero, KWP climatological wind (`climate_api.uwind/vwind/zwind`); otherwise zero. See the chain below. |
 | **Safe slot handover** | Before the first takeover the current FAR wind delegate is saved. `enabled = false` and `Shutdown()` restore it. With no NW/KWP source the slot is **never touched**, so other mods keep their own wind. |
-| **KWP → NaturalWeather** | Every 30 s a `CityWeather` built from KWP `getWind` / `getAmbientWx2D` is written to `NaturalWeather.Overrides.City`, and `CityWeight` returns `weight` (default 0.55) world-wide. NW keeps running its own mesoscale model. |
+| **KWP → NaturalWeather** | Every 30 s a `CityWeather` built from KWP `getWind` / `getAmbientWx2D` is written to `NaturalWeather.Overrides.City`, and `CityWeight` returns `weight` (default 0.55) fading linearly to zero 200 km from the vessel. NW keeps running its own mesoscale model. |
 | **KWP panel follows** | Patches `KerbalWxClimo/KerbalWxPoint.getWx3D()` and rewrites `[0]` = north, `[1]` = east, `[2]` = up to the unified wind. |
 | **Humidity follows** | `getWx3D()[5]` and `getWx2D()[6]` become `max(KWP value, cloud/rain-derived value)`: > 0.5 cloud cover → 90–100 %, precipitation → 100 %. |
-| **EVE cloud gain** | Samples the altitude band of EVE volumetric-cloud layers and applies `wind × (1 + eveCloudGain · thickness / eveCloudRef)`; direction is unchanged. Falls back to KWP climatological cloud cover if sampling fails. |
-| **Layered caps** | Background wind 60 m/s, total 250 m/s. |
+| **EVE cloud gain** | Samples the altitude band of EVE volumetric-cloud layers: in cloud, wind × (1 + eveCloudGain); direction is unchanged. When EVE sampling is unavailable, adds eveCloudGain × KWP cloud cover linearly. |
+| **Single cap** | Total wind is clamped to `maxTotal` (default 250 m/s); `0` = no cap. |
 | **Nature's Fury** | Left alone: NF keeps `windPhysics` and applies tornado forces itself. NF wind is exposed only through `VisualWind` (visual effects), **not** mixed into FAR, to avoid double-counting. |
 | **Public API** | `WindUnifier.API` exposes `IsActive`, `Status`, `UnifiedWind()` and `VisualWind()` for other mods. |
 
@@ -28,7 +28,7 @@ enabled && Active ?
   ├─ NaturalWeather Bridge.Wind(vessel)        (dynamic weather, preferred)
   ├─ if zero → KWP climate_api 4-arg wind      (climatology, Kerbin only)
   └─ if still zero → zero
-then: EVE cloud gain × layered caps
+then: EVE cloud gain × maxTotal cap
 ```
 
 Nature's Fury is deliberately **not** part of this chain. It is only used by `VisualWind()`:
@@ -59,7 +59,7 @@ Details:
 | KerbalWeatherProject | Optional | NW wind is used directly. |
 | FerramAerospaceResearch | Optional | No FAR wind slot exists; the public API still works. |
 | Nature's Fury | Optional | No visual NF wind enhancement; NF itself is untouched. |
-| EVE / EVE Redux + volumetric clouds | Optional | Cloud gain stays 1.0 (or uses KWP cloud cover). |
+| EVE / EVE Redux + volumetric clouds | Optional | Cloud gain falls back to KWP cloud cover. |
 
 ## Installation
 
@@ -75,10 +75,8 @@ No ModuleManager config is required.
 |---|---|---|
 | `enabled` | `true` | Master switch. When `false`, the FAR slot is restored and all patches become no-ops. |
 | `weight` | `0.55` | How strongly KWP climate sets NW's base state. `1.0` suppresses NW's own medium-scale variation. |
-| `eveCloudGain` | `0.25` | EVE cloud-column gain; `0` disables it. |
-| `eveCloudRef` | `3000` | Reference cloud thickness (m); at this thickness the gain is `1 + eveCloudGain`. |
-| `maxBackground` | `60` | Background wind cap (m/s). |
-| `maxTotal` | `250` | Numerical safety cap (m/s). |
+| `eveCloudGain` | `0.25` | In-cloud wind × (1 + eveCloudGain); when EVE sampling is unavailable, adds eveCloudGain × KWP cloud cover linearly. `0` disables it. |
+| `maxTotal` | `250` | Single total wind cap (m/s); `0` = no cap. |
 | `onlyKerbin` | `true` | KWP ships Kerbin climate data only; do not query other bodies. |
 | `debugHud` | `false` | Show `[WindUnifier] <status>` in the upper-left every second in flight. |
 
@@ -170,7 +168,8 @@ its own forces, so using it aerodynamically would double-count tornadoes.
   `windPhysics` 双算。
 - **FAR 槽保护**：接管前保存原始委托；`enabled=false` 或插件关闭时恢复。没有任何风源时
   **完全不接管**，不会把别的 mod 的风清零。
-- 另有：KWP 气候注入 NW、KWP 面板跟随、湿度跟随、EVE 云柱增益、分层限幅（60 / 250 m/s）。
+- 另有：KWP 气候注入 NW（按飞船经纬度 200 km 线性淡出）、KWP 面板跟随、湿度跟随、单一总上限 `maxTotal`（默认 250；0=不限）。
+- 云增益：穿云时风 ×(1+eveCloudGain)；EVE 采样不可用时按 KWP 云量线性加成。
 
 ### 依赖
 
@@ -188,8 +187,8 @@ its own forces, so using it aerodynamically would double-count tornadoes.
 
 ### 配置
 
-`WindUnifier.cfg`：`enabled`、`weight`、`eveCloudGain`、`eveCloudRef`、`maxBackground`、
-`maxTotal`、`onlyKerbin`、`debugHud`。改完重启 KSP，无游戏内 UI。
+`WindUnifier.cfg`：`enabled`、`weight`、`eveCloudGain`、`maxTotal`、`onlyKerbin`、
+`debugHud`。改完重启 KSP，无游戏内 UI。
 
 ### 日志
 
