@@ -51,7 +51,10 @@ namespace WindUnifier
         {
             if (!n.HasValue(key)) return;
             float parsed;
-            if (float.TryParse(n.GetValue(key), out parsed)) v = parsed;
+            // KSP 的 cfg 是 invariant 写的；用当前区域会把 "0.55" 在 de-DE 读成 55。
+            if (float.TryParse(n.GetValue(key), System.Globalization.NumberStyles.Float,
+                               System.Globalization.CultureInfo.InvariantCulture, out parsed))
+                v = parsed;
         }
 
         private static void ReadBool(ConfigNode n, string key, ref bool v)

@@ -148,10 +148,12 @@ namespace WindUnifier
             return SlotName() == "WindCore.UnifiedWind" ? "unified" : "original";
         }
 
-        /// <summary>At least one aerodynamic wind source exists (NW or KWP).</summary>
+        /// <summary>At least one *ready* aerodynamic wind source exists (NW on, or KWP present).</summary>
         private static bool HasWindSource()
         {
-            return nwBridgeWind != null || KwpClimateAvailable;
+            // NW 装了但被用户关掉时不能算「有风源」——否则会接管 FAR 槽后输出零风，
+            // 反而把别的 mod 的风清掉（0.4.0 的主承诺）。
+            return (nwBridgeWind != null && NwReady()) || KwpClimateAvailable;
         }
 
         private static bool KwpClimateAvailable
@@ -400,7 +402,13 @@ namespace WindUnifier
 
         private static bool NwReady()
         {
-            return nwOn != null && nwOn.GetValue(null) != null;
+            if (nwOn == null) return false;
+            object t = nwOn.GetValue(null);
+            if (t == null) return false;
+            // NaturalWeather.Weather.On 是 Keystone.Toggle（有 public bool Value + implicit bool）；
+            // 只看「对象非空」会在用户关掉 NW 后仍判 ready，导致 KWP 兜底越过 NW 的门控。
+            PropertyInfo value = t.GetType().GetProperty("Value", BindingFlags.Public | BindingFlags.Instance);
+            return value == null || (bool)value.GetValue(t, null);
         }
 
         // -------------------------------------------------------------- wind
@@ -423,8 +431,19 @@ namespace WindUnifier
             Vector3 w = NwWind(v);
             if (w.sqrMagnitude < 1e-6f)
             {
-                w = KwpClimateWind(body, position);
-                LastSource = w.sqrMagnitude < 1e-6f ? "none" : "kwp";
+                // 只有 NW 缺席/被关时才用 KWP 气候兜底。NW 开着却返回零，是它自己的门控
+                // （Push/Tip/着陆/超高度/天体）在生效——这时兜底等于绕过用户开关，
+                // 会把 NW 明确要关掉的风又加回去（0.4.0 承诺的反面）。
+                if (!NwReady())
+                {
+                    w = KwpClimateWind(body, position);
+                    LastSource = w.sqrMagnitude < 1e-6f ? "none" : "kwp";
+                }
+                else
+                {
+                    LastSource = "nw-zero";
+                    return Vector3.zero;
+                }
             }
             else
             {
@@ -441,6 +460,14 @@ namespace WindUnifier
             if (mag > cap) w *= cap / mag;
             mag = w.magnitude;
             if (mag > total) w *= total / mag;
+
+            // NaN/Inf 守卫：KWP 云量或插值异常会让 NaN 穿过所有比较（NaN > cap 为 false），
+            // 直接污染 FAR 的气动。宁可返回零也不把 NaN 交给物理。
+            if (float.IsNaN(w.x) || float.IsInfinity(w.x)
+                || float.IsNaN(w.y) || float.IsInfinity(w.y)
+                || float.IsNaN(w.z) || float.IsInfinity(w.z))
+                return Vector3.zero;
+
             return w;
         }
 
@@ -468,16 +495,13 @@ namespace WindUnifier
                 if (Cfg.onlyKerbin && !string.Equals(body.bodyName, "Kerbin", StringComparison.Ordinal))
                     return Vector3.zero;
 
-                // KSP 1.12 的 GetLatLonAlt 已经返回**度数**（Assembly-CSharp: lat = asin(rPos.z)*180/pi）。
-                // KWP 的 climate_api.uwind(lat, lon, alt, ut) 也吃度数；而 GetWorldSurfacePosition /
-                // GetSurfaceNVector（EnuBasis 内）吃**弧度**。因此这里必须先按度收、再各自换算：
-                // 旧代码把度数又乘了 180/pi（经度 -74.56° → -4273°），KWP 在错误格点取值，
-                // 风向量变成 250–300 m/s 的垃圾值；EnuBasis 也拿到了「度当弧度」的基。
+                // KSP 1.12：GetLatLonAlt / GetSurfaceNVector / GetWorldSurfacePosition **全部吃/返回度数**
+                // （Assembly-CSharp: GetLatLonAlt 里 lat=asin(rPos.z)*180/pi；GetSurfaceNVector 开头
+                //  lat*=pi/180）。KWP 的 climate_api 与 EnuBasis 因此都用这一份度数，不做任何换算。
+                // 旧代码把 GetLatLonAlt 的度数又乘 180/pi（经度 -74.56° → -4273°），KWP 取错格点，
+                // 风值变成 250–300 m/s 的垃圾；随后 EnuBasis 又拿到「度当弧度」，方向基也错。
                 double latDeg, lonDeg, alt;
                 body.GetLatLonAlt((Vector3d)position, out latDeg, out lonDeg, out alt);
-
-                double latRad = latDeg * Math.PI / 180.0;
-                double lonRad = lonDeg * Math.PI / 180.0;
                 double ut = Planetarium.GetUniversalTime();
 
                 double u = 0.0, v = 0.0, wUp = 0.0;
@@ -517,7 +541,7 @@ namespace WindUnifier
                     return Vector3.zero;
 
                 Vector3 east, north, up;
-                EnuBasis(body, latRad, lonRad, out east, out north, out up);
+                EnuBasis(body, latDeg, lonDeg, out east, out north, out up);
                 return east * (float)u + north * (float)v + up * (float)wUp;
             }
             catch (Exception e)
@@ -537,15 +561,16 @@ namespace WindUnifier
         /// Local east/north/up unit vectors at a point, from the surface-position
         /// gradient (the same finite-difference trick used by the old NorthEast helper).
         /// </summary>
-        private static void EnuBasis(CelestialBody body, double latRad, double lonRad,
+        private static void EnuBasis(CelestialBody body, double latDeg, double lonDeg,
                                      out Vector3 east, out Vector3 north, out Vector3 up)
         {
-            const double step = 1e-4; // radians, roughly 0.6 km on Kerbin
+            // 0.01° ≈ 1.1 km on Kerbin（与 Nature's Fury 的差分步长同量级，抗数值噪声）。
+            const double step = 0.01; // degrees
 
-            Vector3d p0 = body.GetWorldSurfacePosition(latRad, lonRad, 0.0);
-            Vector3d pEast = body.GetWorldSurfacePosition(latRad, lonRad + step, 0.0);
-            Vector3d pNorth = body.GetWorldSurfacePosition(latRad + step, lonRad, 0.0);
-            Vector3d upV = body.GetSurfaceNVector(latRad, lonRad);
+            Vector3d p0 = body.GetWorldSurfacePosition(latDeg, lonDeg, 0.0);
+            Vector3d pEast = body.GetWorldSurfacePosition(latDeg, lonDeg + step, 0.0);
+            Vector3d pNorth = body.GetWorldSurfacePosition(latDeg + step, lonDeg, 0.0);
+            Vector3d upV = body.GetSurfaceNVector(latDeg, lonDeg);
 
             Vector3d eV = pEast - p0;
             Vector3d nV = pNorth - p0;
@@ -555,7 +580,7 @@ namespace WindUnifier
             if (eV.sqrMagnitude > 1e-12)
             {
                 eV = eV.normalized;
-                if (nV.sqrMagnitude <= 1e-12) nV = Vector3d.Cross(upV, eV);
+                if (nV.sqrMagnitude <= 1e-12) nV = Vector3d.Cross(eV, upV);
                 nV = nV.normalized;
             }
             else
@@ -600,10 +625,8 @@ namespace WindUnifier
 
                 double latDeg, lonDeg, alt;
                 body.GetLatLonAlt((Vector3d)pos, out latDeg, out lonDeg, out alt);
-                double latRad = latDeg * Math.PI / 180.0;
-                double lonRad = lonDeg * Math.PI / 180.0;
                 Vector3 east, north, up;
-                EnuBasis(body, latRad, lonRad, out east, out north, out up);
+                EnuBasis(body, latDeg, lonDeg, out east, out north, out up);
                 float u = Vector3.Dot(uni, east);
                 float vv = Vector3.Dot(uni, north);
                 float speed = Mathf.Sqrt(u * u + vv * vv);
@@ -965,10 +988,13 @@ namespace WindUnifier
 
                 object srf = kwpGetWx2d.Invoke(null, new object[] { lat, lon });
                 float cloud = (float)GetD(srf, "cloudcover");
+                if (float.IsNaN(cloud) || float.IsInfinity(cloud)) cloud = 0f;
                 lastCloudCover = Mathf.Clamp01(cloud);
                 float precip = (float)GetD(srf, "precipitation_rate");
+                if (float.IsNaN(precip) || float.IsInfinity(precip)) precip = 0f;
                 lastPrecip = precip;
                 float tempK = (float)GetD(srf, "temperature");
+                if (float.IsNaN(tempK) || float.IsInfinity(tempK)) tempK = 288.15f;
 
                 object city = Activator.CreateInstance(cityType, true);
                 SetF(city, "WindSpeed", speed);
