@@ -17,6 +17,12 @@ namespace WindUnifier
         public static bool Active;
         public static string Status = "init";
 
+        /// <summary>最近一次 UnifiedWind 的来源（"nw" / "kwp" / "none" / "off"），供 HUD 与日志显示。</summary>
+        public static string LastSource = "-";
+
+        /// <summary>最近一次城市注入（KWP 天气 → NW ovCity）的风速，仅作 HUD 参考值。</summary>
+        public static float CitySpeed = 0f;
+
         private static Harmony harmony;
         private static bool slotGuard;
         private static bool patched;
@@ -412,10 +418,18 @@ namespace WindUnifier
         /// </summary>
         public static Vector3 UnifiedWind(CelestialBody body, Part part, Vector3 position)
         {
-            if (!Active || !Cfg.enabled) return Vector3.zero;
+            if (!Active || !Cfg.enabled) { LastSource = "off"; return Vector3.zero; }
             Vessel v = part != null ? part.vessel : FlightGlobals.ActiveVessel;
             Vector3 w = NwWind(v);
-            if (w.sqrMagnitude < 1e-6f) w = KwpClimateWind(body, position);
+            if (w.sqrMagnitude < 1e-6f)
+            {
+                w = KwpClimateWind(body, position);
+                LastSource = w.sqrMagnitude < 1e-6f ? "none" : "kwp";
+            }
+            else
+            {
+                LastSource = "nw";
+            }
             if (w.sqrMagnitude < 1e-6f) return Vector3.zero;
 
             float gain = CloudGain(position);
@@ -566,6 +580,46 @@ namespace WindUnifier
             Vector3 baseWind = UnifiedWind(body, part, position);
             Vector3 nfWind = NfWind();
             return nfWind.sqrMagnitude > baseWind.sqrMagnitude ? nfWind : baseWind;
+        }
+
+        /// <summary>
+        /// HUD/日志用的「真实生效风」描述：统一风（NW/KWP）+ 与 NF 取大后的视觉风 + 城市注入参考值。
+        /// 每秒由 WindUnifierAddon.Update 调用一次；只读，不改变任何风值。
+        /// </summary>
+        public static string DescribeWind()
+        {
+            try
+            {
+                if (!Active || !Cfg.enabled) return "off";
+                Vessel v = FlightGlobals.ActiveVessel;
+                if (v == null || v.mainBody == null) return "no-vessel";
+                CelestialBody body = v.mainBody;
+                Vector3 pos = (Vector3)v.CoMD;
+                Vector3 uni = UnifiedWind(body, v.rootPart, pos);
+                Vector3 vis = VisualWind(body, v.rootPart, pos);
+
+                double latDeg, lonDeg, alt;
+                body.GetLatLonAlt((Vector3d)pos, out latDeg, out lonDeg, out alt);
+                double latRad = latDeg * Math.PI / 180.0;
+                double lonRad = lonDeg * Math.PI / 180.0;
+                Vector3 east, north, up;
+                EnuBasis(body, latRad, lonRad, out east, out north, out up);
+                float u = Vector3.Dot(uni, east);
+                float vv = Vector3.Dot(uni, north);
+                float speed = Mathf.Sqrt(u * u + vv * vv);
+                float deg = Mathf.Atan2(-u, -vv) * Mathf.Rad2Deg;
+                if (deg < 0f) deg += 360f;
+
+                float nf = NfWind().magnitude;
+                return LastSource + " |v|=" + speed.ToString("F1") + "m/s " + deg.ToString("F0")
+                     + "deg vis=" + vis.magnitude.ToString("F1")
+                     + " nf=" + nf.ToString("F1")
+                     + " city=" + CitySpeed.ToString("F1");
+            }
+            catch (Exception e)
+            {
+                return "err:" + e.GetType().Name;
+            }
         }
 
         /// <summary>Nature's Fury 当前局地风（<c>WindDirWorld * WindNow</c>，世界 m/s）；不可用时零。</summary>
@@ -936,6 +990,7 @@ namespace WindUnifier
                 cityInjected = true;
                 cityStamp = now;
                 cityPos = v.CoMD;
+                CitySpeed = speed;
                 Status = "ok " + speed.ToString("F1") + "m/s " + deg.ToString("F0") + "deg";
                 if (!loggedOk) { loggedOk = true; Debug.Log("[WindUnifier] climate injection ok: " + Status + " @" + v.mainBody.bodyName); }
             }

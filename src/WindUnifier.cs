@@ -91,13 +91,18 @@ namespace WindUnifier
 
         public void Update()
         {
-            if (Cfg.debugHud && HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null)
+            if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null)
             {
                 msgTimer += Time.deltaTime;
                 if (msgTimer >= 1f)
                 {
                     msgTimer = 0f;
-                    ScreenMessages.PostScreenMessage("[WindUnifier] " + WindCore.Status, 1.1f, ScreenMessageStyle.UPPER_LEFT);
+                    // HUD/日志统一口径：显示真正生效的统一风（来源 + 幅值 + 方向 + NF + 城市注入）。
+                    WindCore.Status = WindCore.DescribeWind();
+                    if (Cfg.debugHud)
+                    {
+                        ScreenMessages.PostScreenMessage("[WindUnifier] " + WindCore.Status, 1.1f, ScreenMessageStyle.UPPER_LEFT);
+                    }
                 }
             }
 
