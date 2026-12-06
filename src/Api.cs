@@ -1,4 +1,4 @@
-// WindUnifier public API for other mods (0.4.0).
+// WindUnifier public API for other mods (0.4.1).
 // WindCore is internal, but these wrappers are part of the supported surface.
 using UnityEngine;
 
@@ -9,12 +9,14 @@ namespace WindUnifier
         /// <summary>True when the plugin is loaded, enabled and the unified slot is active.</summary>
         public static bool IsActive { get { return WindCore.Active && WindUnifierAddon.Cfg.enabled; } }
 
-        /// <summary>Short status string (also shown by debugHud).</summary>
+        /// <summary>Short status string (also shown by debugHud). Starts with "nf-takeover" while NF owns the wind.</summary>
         public static string Status { get { return WindCore.Status; } }
 
         /// <summary>
-        /// Aerodynamic unified wind in world space (NW -> KWP -> zero). Use this when
-        /// your mod must consume exactly the same wind as FAR.
+        /// Aerodynamic wind in world space for consumers (NW -> KWP -> zero, capped).
+        /// During a Nature's Fury takeover (0.4.1) this returns NF's local wind so smoke
+        /// and other effects follow the storm; the FAR slot deliberately reads zero then
+        /// because NF applies that force itself. Check <see cref="Status"/> for the mode.
         /// </summary>
         public static Vector3 UnifiedWind(CelestialBody body, Part part, Vector3 position)
         {

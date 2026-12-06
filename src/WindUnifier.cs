@@ -1,4 +1,4 @@
-// WindUnifier 骨架（0.4.0）—— 加载、配置、依赖探测；具体 patch 在 WindCore 中。
+// WindUnifier 骨架（0.4.1）—— 加载、配置、依赖探测；具体 patch 在 WindCore 中。
 // 后续 patch 逐条加入（P1/P3/P4/P5/P7）。
 using System;
 using System.Collections.Generic;
@@ -13,6 +13,7 @@ namespace WindUnifier
         public float weight = 0.55f;          // KWP 气候注入权重（0..1）
         public float eveCloudGain = 0.25f;    // 穿云增益（0=关）
         public float maxTotal = 250f;         // 总风上限 m/s；0 = 不限
+        public float nfTakeoverK = 1f;        // NF 接管开关（0..1）：0 = 旧行为；>0 = 开启
         public bool debugHud = false;
         public bool onlyKerbin = true;   // KWP climate data is Kerbin-only; do not touch other bodies
 
@@ -32,9 +33,13 @@ namespace WindUnifier
                 ReadFloat(n, "weight", ref s.weight);
                 ReadFloat(n, "eveCloudGain", ref s.eveCloudGain);
                 ReadFloat(n, "maxTotal", ref s.maxTotal);
+                ReadFloat(n, "nfTakeoverK", ref s.nfTakeoverK);
                 ReadBool(n, "debugHud", ref s.debugHud);
                 ReadBool(n, "onlyKerbin", ref s.onlyKerbin);
-                Debug.Log("[WindUnifier] config loaded");
+                // 0 = off; any positive value enables the takeover. Clamped so a typo
+                // (e.g. 5) cannot change the meaning of the switch.
+                s.nfTakeoverK = Mathf.Clamp01(s.nfTakeoverK);
+                Debug.Log("[WindUnifier] config loaded (nfTakeoverK=" + s.nfTakeoverK.ToString("F2") + ")");
             }
             catch (Exception e)
             {
@@ -80,7 +85,7 @@ namespace WindUnifier
         {
             Cfg = Settings.Load();
             WindCore.Init(this);
-            Debug.Log("[WindUnifier] v0.4.0 started (NW -> KWP fallback, guarded FAR slot)");
+            Debug.Log("[WindUnifier] v0.4.1 started (NW -> KWP fallback, guarded FAR slot, NF takeover)");
         }
 
         public void OnDestroy()
@@ -90,6 +95,9 @@ namespace WindUnifier
 
         public void Update()
         {
+            // 0.4.1: poll NF at 0.5 s wall clock (cheap when the gate rejects).
+            WindCore.PollNfTakeover();
+
             if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null)
             {
                 msgTimer += Time.deltaTime;

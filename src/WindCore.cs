@@ -1,6 +1,7 @@
-// WindUnifier core (0.4.0): single FAR wind authority, NW -> KWP fallback,
-// guarded slot handover. All third-party types are resolved by reflection so
-// the plugin still loads when any of them is missing.
+// WindUnifier core (0.4.1): single FAR wind authority, NW -> KWP fallback,
+// guarded slot handover, Nature's Fury takeover while NF reports a storm.
+// All third-party types are resolved by reflection so the plugin still loads
+// when any of them is missing.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -77,6 +78,28 @@ namespace WindUnifier
         /// <summary>Nature's Fury 世界空间水平单位风向（<c>KSPTornadoWeather.WindDirWorld</c>，字段或属性二选一）。</summary>
         private static FieldInfo nfWindDirField;
         private static PropertyInfo nfWindDirProp;
+
+        /// <summary>NF 涡旋接近度（<c>KSPTornadoWeather.VortexProx</c>，0..1）。</summary>
+        private static FieldInfo nfVortexProxField;
+
+        /// <summary>NF 是否在施力（<c>KSPTornadoWeather.PushesCraft</c> = windPhysics &gt; 0.5）。</summary>
+        private static FieldInfo nfPushesField;
+
+        // 0.4.1 Nature's Fury takeover. While NF reports a tornado or a strong
+        // local wind, NF is the only wind authority: the FAR slot is pointed at
+        // ZeroWind (NF applies its own AddForce) and UnifiedWind() returns NF's
+        // wind for consumers (smoke etc.). Polled at 0.5 s wall clock, not per frame.
+        private static bool nfTakeover;
+        private static float nfPollStamp = -1f;
+        private static float nfProxNow;
+        private static float nfWindNow;
+        private static Vector3 nfWindCache;
+        private const float NfPollSeconds = 0.5f;
+        private const float NfProxEnter = 0.05f;
+        private const float NfProxExit = 0.03f;
+        private const float NfWindEnter = 15f;
+        private const float NfWindExit = 12f;
+
         private static Type nwWeather;
         private static FieldInfo nwOn;
 
@@ -104,6 +127,9 @@ namespace WindUnifier
         public static void Shutdown()
         {
             Active = false;
+            nfTakeover = false;
+            nfPollStamp = -1f;
+            nfWindCache = Vector3.zero;
             RestoreSlot();
             slotCaptured = false;
             originalWindDelegate = null;
@@ -127,6 +153,9 @@ namespace WindUnifier
                     RestoreSlot();
                 }
                 host.StartCoroutine(Loop());
+                nfTakeover = false;
+                nfPollStamp = -1f;
+                nfWindCache = Vector3.zero;
                 Debug.Log("[WindUnifier] init: sources nw=" + (nwBridgeWind != null)
                           + " kwp=" + KwpSourceName()
                           + " far=" + (farSetWind != null)
@@ -254,6 +283,8 @@ namespace WindUnifier
                 nfWindNowField = nfWeather.GetField("WindNow", BindingFlags.Public | BindingFlags.Static);
                 nfWindDirField = nfWeather.GetField("WindDirWorld", BindingFlags.Public | BindingFlags.Static);
                 nfWindDirProp = nfWeather.GetProperty("WindDirWorld", BindingFlags.Public | BindingFlags.Static);
+                nfVortexProxField = nfWeather.GetField("VortexProx", BindingFlags.Public | BindingFlags.Static);
+                nfPushesField = nfWeather.GetField("PushesCraft", BindingFlags.Public | BindingFlags.Static);
             });
 
             TryResolve("NaturalWeather.Weather", delegate
@@ -396,7 +427,10 @@ namespace WindUnifier
         private static void SetWindPostfix()
         {
             if (!Active || slotGuard) return;
-            if (!Cfg.enabled || !HasWindSource()) return;
+            if (!Cfg.enabled) return;
+            // 0.4.0 promise: no NW/KWP => leave the slot alone. During an NF
+            // takeover NF owns the wind, so FAR must read zero even without NW/KWP.
+            if (!HasWindSource() && !nfTakeover) return;
             ForceSlot();
         }
 
@@ -499,10 +533,14 @@ namespace WindUnifier
         /// </list>
         /// A zero result is returned only when no source produces wind; the FAR slot is
         /// never forced to this function unless <see cref="HasWindSource"/> is true.
+        /// 0.4.1: while <see cref="nfTakeover"/> is on, NF is the only authority — this
+        /// method returns NF's local wind for consumers, and the FAR slot is pointed at
+        /// <see cref="ZeroWind"/> instead of this function (NF pushes the vessel itself).
         /// </summary>
         public static Vector3 UnifiedWind(CelestialBody body, Part part, Vector3 position)
         {
             if (!Active || !Cfg.enabled) { LastSource = "off"; return Vector3.zero; }
+            if (nfTakeover) return NfTakeoverWind();
             Vessel v = part != null ? part.vessel : FlightGlobals.ActiveVessel;
             Vector3 w = NwWind(v);
             if (w.sqrMagnitude < 1e-6f)
@@ -663,10 +701,140 @@ namespace WindUnifier
             up = new Vector3((float)upV.x, (float)upV.y, (float)upV.z);
         }
 
+        // ------------------------------------------------- Nature's Fury takeover
+
+        /// <summary>
+        /// 0.4.1: poll Nature's Fury at 0.5 s wall clock and switch takeover on/off.
+        /// Called every frame from <see cref="WindUnifierAddon.Update"/>; after the
+        /// wall-clock gate this is a handful of cached static-field reads.
+        /// <para>
+        /// Active = NF present AND NF is publishing (<c>Fresh</c>) AND NF pushes craft
+        /// (<c>PushesCraft</c>) AND (<c>VortexProx &gt; 0.05</c> OR <c>WindNow &gt; 15</c>).
+        /// The exit thresholds (0.03 / 12) add hysteresis so a wind hovering around
+        /// 15 m/s cannot flap the FAR slot between zero and the unified wind.
+        /// </para>
+        /// </summary>
+        public static void PollNfTakeover()
+        {
+            if (!Active || !Cfg.enabled || nfWeather == null || !InFlight) return;
+            float now = Time.realtimeSinceStartup;
+            if (nfPollStamp >= 0f && now - nfPollStamp < NfPollSeconds) return;
+            nfPollStamp = now;
+
+            // NF publishes WindNow/VortexProx for the active vessel every Update;
+            // Fresh goes false as soon as it stops (no vessel / no atmosphere / WindOn off).
+            bool publishing = NfFresh() && NfPushes();
+            float prox = publishing ? ReadNfFloat(nfVortexProxField) : 0f;
+            float wind = publishing ? ReadNfFloat(nfWindNowField) : 0f;
+            Vector3 dir = publishing ? NfWindDir() : Vector3.zero;
+            if (float.IsNaN(prox) || float.IsInfinity(prox)) prox = 0f;
+            if (float.IsNaN(wind) || float.IsInfinity(wind)) wind = 0f;
+            nfProxNow = prox;
+            nfWindNow = wind;
+            // Sample the consumer wind here (2 field reads every 0.5 s) so
+            // UnifiedWind()'s hot path does no reflection or boxing per call.
+            nfWindCache = wind > 0f && dir.sqrMagnitude > 1e-6f
+                ? dir.normalized * wind
+                : Vector3.zero;
+
+            bool active = Cfg.nfTakeoverK > 0f
+                && (nfTakeover
+                        ? prox > NfProxExit || wind > NfWindExit
+                        : prox > NfProxEnter || wind > NfWindEnter);
+            if (active != nfTakeover) SetNfTakeover(active, prox, wind);
+        }
+
+        /// <summary>Switch takeover mode and log exactly once per transition.</summary>
+        private static void SetNfTakeover(bool active, float prox, float wind)
+        {
+            nfTakeover = active;
+            Debug.Log("[WindUnifier] mode=nf-takeover active=" + active
+                      + " (vortexProx=" + prox.ToString("F3")
+                      + ", windNow=" + wind.ToString("F1") + ")");
+            if (!Active || !Cfg.enabled) return;
+            // Re-point the FAR slot: ZeroWind while NF owns the wind; afterwards
+            // UnifiedWind when NW/KWP exists, else the captured original delegate
+            // (never leave another mod's wind zeroed when no source replaced NF).
+            if (nfTakeover || HasWindSource()) ForceSlot();
+            else
+            {
+                // No NW/KWP to fall back to: restore whatever owned the slot before
+                // the takeover and forget it, so a later storm captures the current one.
+                RestoreSlot();
+                slotCaptured = false;
+                originalWindDelegate = null;
+            }
+        }
+
+        /// <summary>
+        /// 0.4.1 takeover wind for consumers (smoke, KWP panel, ...): NF's local
+        /// <c>WindDirWorld.normalized * WindNow</c>, sampled at the 0.5 s poll and
+        /// clamped to <c>maxTotal</c> here.
+        /// The FAR slot reads <see cref="ZeroWind"/> instead: NF already applies this
+        /// force itself, so FAR must not see it a second time.
+        /// </summary>
+        private static Vector3 NfTakeoverWind()
+        {
+            LastSource = "nf-takeover";
+            Vector3 w = nfWindCache;
+            if (w.sqrMagnitude < 1e-6f) return Vector3.zero;
+
+            float total = Mathf.Max(0f, Cfg.maxTotal);
+            float mag = w.magnitude;
+            if (total > 0f && mag > total) w *= total / mag;
+
+            if (float.IsNaN(w.x) || float.IsInfinity(w.x)
+                || float.IsNaN(w.y) || float.IsInfinity(w.y)
+                || float.IsNaN(w.z) || float.IsInfinity(w.z))
+                return Vector3.zero;
+            return w;
+        }
+
+        /// <summary>
+        /// 0.4.1: FAR slot target while NF owns the wind. Nature's Fury applies its
+        /// own <c>Rigidbody.AddForce</c>, so FAR must read zero to avoid double counting.
+        /// Public because <see cref="Delegate.CreateDelegate(Type, MethodInfo)"/> binds
+        /// the public <c>UnifiedWind</c>/<c>ZeroWind</c> methods by name.
+        /// </summary>
+        public static Vector3 ZeroWind(CelestialBody body, Part part, Vector3 position)
+        {
+            return Vector3.zero;
+        }
+
+        private static bool NfFresh()
+        {
+            if (nfFreshProp == null) return false;
+            try { return (bool)nfFreshProp.GetValue(null, null); }
+            catch { return false; }
+        }
+
+        /// <summary>NF's own wind physics switch; older NF builds without the field are treated as on.</summary>
+        private static bool NfPushes()
+        {
+            if (nfPushesField == null) return true;
+            try
+            {
+                object raw = nfPushesField.GetValue(null);
+                return raw == null || Convert.ToBoolean(raw);
+            }
+            catch { return true; }
+        }
+
+        private static float ReadNfFloat(FieldInfo f)
+        {
+            if (f == null) return 0f;
+            try
+            {
+                object raw = f.GetValue(null);
+                return raw == null ? 0f : Convert.ToSingle(raw);
+            }
+            catch { return 0f; }
+        }
+
         /// <summary>
         /// 视觉风（烟雾等纯视觉消费者用）：气动统一风与 Nature's Fury 局部风**取模长更大者**，不叠加。
-        /// 气动侧（FAR 风槽）仍指向 <see cref="UnifiedWind"/>，不受 NF 影响，避免与 NF 自己的
-        /// <c>windPhysics</c> AddForce 双算。
+        /// 气动侧（FAR 风槽）仍指向 <see cref="UnifiedWind"/>；0.4.1 起 NF 接管期间改指
+        /// <see cref="ZeroWind"/>，避免与 NF 自己的 <c>windPhysics</c> AddForce 双算。
         /// </summary>
         public static Vector3 VisualWind(CelestialBody body, Part part, Vector3 position)
         {
@@ -729,22 +897,29 @@ namespace WindUnifier
                 }
 
                 float speed = Convert.ToSingle(nfWindNowField.GetValue(null));
-                object dirRaw = nfWindDirField != null
-                    ? nfWindDirField.GetValue(null)
-                    : (nfWindDirProp != null ? nfWindDirProp.GetValue(null, null) : null);
-
-                if (!(dirRaw is Vector3))
-                {
-                    return Vector3.zero;
-                }
-
-                Vector3 dir = (Vector3)dirRaw;
+                Vector3 dir = NfWindDir();
                 if (speed <= 0f || dir.sqrMagnitude < 1e-6f)
                 {
                     return Vector3.zero;
                 }
 
                 return dir.normalized * speed;
+            }
+            catch
+            {
+                return Vector3.zero;
+            }
+        }
+
+        /// <summary><c>KSPTornadoWeather.WindDirWorld</c> as a Vector3 (field or property); zero when unavailable.</summary>
+        private static Vector3 NfWindDir()
+        {
+            try
+            {
+                object raw = nfWindDirField != null
+                    ? nfWindDirField.GetValue(null)
+                    : (nfWindDirProp != null ? nfWindDirProp.GetValue(null, null) : null);
+                return raw is Vector3 ? (Vector3)raw : Vector3.zero;
             }
             catch
             {
@@ -771,7 +946,10 @@ namespace WindUnifier
         private static void ForceSlot()
         {
             if (farSetWind == null || slotGuard) return;
-            if (!Active || !Cfg.enabled || !HasWindSource()) return;
+            if (!Active || !Cfg.enabled) return;
+            // 0.4.0 promise: without NW/KWP the slot is left alone — except during
+            // an NF takeover, where NF is the wind authority and FAR must read zero.
+            if (!HasWindSource() && !nfTakeover) return;
 
             if (!slotCaptured) CaptureSlot();
 
@@ -779,7 +957,10 @@ namespace WindUnifier
             try
             {
                 Type delType = farSetWind.GetParameters()[0].ParameterType;
-                MethodInfo m = typeof(WindCore).GetMethod("UnifiedWind", BindingFlags.Public | BindingFlags.Static);
+                // 0.4.1: while NF owns the wind, FAR must read zero — NF applies its
+                // own force, so pointing the slot at UnifiedWind would double count.
+                MethodInfo m = typeof(WindCore).GetMethod(nfTakeover ? "ZeroWind" : "UnifiedWind",
+                    BindingFlags.Public | BindingFlags.Static);
                 Delegate d = Delegate.CreateDelegate(delType, m);
                 farSetWind.Invoke(null, new object[] { d });
             }
@@ -844,7 +1025,8 @@ namespace WindUnifier
 
         private static void CheckSlot()
         {
-            if (!Active || !Cfg.enabled || !HasWindSource()) return;
+            if (!Active || !Cfg.enabled) return;
+            if (!HasWindSource() && !nfTakeover) return;
             if (farWindField == null) return;
             try
             {
@@ -852,7 +1034,11 @@ namespace WindUnifier
                 if (disp == null) return;
                 PropertyInfo p = disp.GetType().GetProperty("Function");
                 Delegate fn = p == null ? null : p.GetValue(disp, null) as Delegate;
-                if (fn == null || fn.Method.DeclaringType != typeof(WindCore)) ForceSlot();
+                // In takeover the expected delegate is WindCore.ZeroWind, otherwise
+                // WindCore.UnifiedWind; either way a foreign/dead delegate is repaired.
+                string expected = nfTakeover ? "ZeroWind" : "UnifiedWind";
+                if (fn == null || fn.Method.DeclaringType != typeof(WindCore) || fn.Method.Name != expected)
+                    ForceSlot();
             }
             catch { }
         }
@@ -1017,6 +1203,7 @@ namespace WindUnifier
                           + " city=" + cityInjected
                           + " status=" + Status
                           + " eveGain=" + cloudGain.ToString("F2")
+                          + " nfProx=" + nfProxNow.ToString("F2") + " nfWind=" + nfWindNow.ToString("F1")
                           + " hum=" + lastHum.ToString("F1") + "(kwp=" + lastKwpHum.ToString("F1") + " cover=" + lastCloudCover.ToString("F2") + " eve=" + lastEveCover.ToString("F2") + " nf=" + NfCover().ToString("F2") + " rain=" + NfRain().ToString("F2") + ")"
                           + " vessel=" + vesselName + " body=" + body + " alt=" + alt);
             }
