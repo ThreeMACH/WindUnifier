@@ -1,4 +1,4 @@
-// WindUnifier 骨架（0.4.1）—— 加载、配置、依赖探测；具体 patch 在 WindCore 中。
+// WindUnifier 骨架（1.4）—— 加载、配置、依赖探测；具体 patch 在 WindCore 中。
 // 后续 patch 逐条加入（P1/P3/P4/P5/P7）。
 using System;
 using System.Collections.Generic;
@@ -85,7 +85,7 @@ namespace WindUnifier
         {
             Cfg = Settings.Load();
             WindCore.Init(this);
-            Debug.Log("[WindUnifier] v0.4.1 started (NW -> KWP fallback, guarded FAR slot, NF takeover)");
+            Debug.Log("[WindUnifier] v1.4 started (NW -> KWP fallback, guarded FAR slot, NF takeover)");
         }
 
         public void OnDestroy()
@@ -95,7 +95,7 @@ namespace WindUnifier
 
         public void Update()
         {
-            // 0.4.1: poll NF at 0.5 s wall clock (cheap when the gate rejects).
+            // 1.4: poll NF at 0.5 s wall clock (cheap when the gate rejects).
             WindCore.PollNfTakeover();
 
             if (HighLogic.LoadedSceneIsFlight && FlightGlobals.ActiveVessel != null)

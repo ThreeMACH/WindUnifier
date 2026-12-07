@@ -1,4 +1,4 @@
-// WindUnifier core (0.4.1): single FAR wind authority, NW -> KWP fallback,
+// WindUnifier core (1.4): single FAR wind authority, NW -> KWP fallback,
 // guarded slot handover, Nature's Fury takeover while NF reports a storm.
 // All third-party types are resolved by reflection so the plugin still loads
 // when any of them is missing.
@@ -85,7 +85,7 @@ namespace WindUnifier
         /// <summary>NF 是否在施力（<c>KSPTornadoWeather.PushesCraft</c> = windPhysics &gt; 0.5）。</summary>
         private static FieldInfo nfPushesField;
 
-        // 0.4.1 Nature's Fury takeover. While NF reports a tornado or a strong
+        // 1.4 Nature's Fury takeover. While NF reports a tornado or a strong
         // local wind, NF is the only wind authority: the FAR slot is pointed at
         // ZeroWind (NF applies its own AddForce) and UnifiedWind() returns NF's
         // wind for consumers (smoke etc.). Polled at 0.5 s wall clock, not per frame.
@@ -533,7 +533,7 @@ namespace WindUnifier
         /// </list>
         /// A zero result is returned only when no source produces wind; the FAR slot is
         /// never forced to this function unless <see cref="HasWindSource"/> is true.
-        /// 0.4.1: while <see cref="nfTakeover"/> is on, NF is the only authority — this
+        /// 1.4: while <see cref="nfTakeover"/> is on, NF is the only authority — this
         /// method returns NF's local wind for consumers, and the FAR slot is pointed at
         /// <see cref="ZeroWind"/> instead of this function (NF pushes the vessel itself).
         /// </summary>
@@ -704,7 +704,7 @@ namespace WindUnifier
         // ------------------------------------------------- Nature's Fury takeover
 
         /// <summary>
-        /// 0.4.1: poll Nature's Fury at 0.5 s wall clock and switch takeover on/off.
+        /// 1.4: poll Nature's Fury at 0.5 s wall clock and switch takeover on/off.
         /// Called every frame from <see cref="WindUnifierAddon.Update"/>; after the
         /// wall-clock gate this is a handful of cached static-field reads.
         /// <para>
@@ -767,7 +767,7 @@ namespace WindUnifier
         }
 
         /// <summary>
-        /// 0.4.1 takeover wind for consumers (smoke, KWP panel, ...): NF's local
+        /// 1.4 takeover wind for consumers (smoke, KWP panel, ...): NF's local
         /// <c>WindDirWorld.normalized * WindNow</c>, sampled at the 0.5 s poll and
         /// clamped to <c>maxTotal</c> here.
         /// The FAR slot reads <see cref="ZeroWind"/> instead: NF already applies this
@@ -791,7 +791,7 @@ namespace WindUnifier
         }
 
         /// <summary>
-        /// 0.4.1: FAR slot target while NF owns the wind. Nature's Fury applies its
+        /// 1.4: FAR slot target while NF owns the wind. Nature's Fury applies its
         /// own <c>Rigidbody.AddForce</c>, so FAR must read zero to avoid double counting.
         /// Public because <see cref="Delegate.CreateDelegate(Type, MethodInfo)"/> binds
         /// the public <c>UnifiedWind</c>/<c>ZeroWind</c> methods by name.
@@ -833,7 +833,7 @@ namespace WindUnifier
 
         /// <summary>
         /// 视觉风（烟雾等纯视觉消费者用）：气动统一风与 Nature's Fury 局部风**取模长更大者**，不叠加。
-        /// 气动侧（FAR 风槽）仍指向 <see cref="UnifiedWind"/>；0.4.1 起 NF 接管期间改指
+        /// 气动侧（FAR 风槽）仍指向 <see cref="UnifiedWind"/>；1.4 起 NF 接管期间改指
         /// <see cref="ZeroWind"/>，避免与 NF 自己的 <c>windPhysics</c> AddForce 双算。
         /// </summary>
         public static Vector3 VisualWind(CelestialBody body, Part part, Vector3 position)
@@ -957,7 +957,7 @@ namespace WindUnifier
             try
             {
                 Type delType = farSetWind.GetParameters()[0].ParameterType;
-                // 0.4.1: while NF owns the wind, FAR must read zero — NF applies its
+                // 1.4: while NF owns the wind, FAR must read zero — NF applies its
                 // own force, so pointing the slot at UnifiedWind would double count.
                 MethodInfo m = typeof(WindCore).GetMethod(nfTakeover ? "ZeroWind" : "UnifiedWind",
                     BindingFlags.Public | BindingFlags.Static);

@@ -25,6 +25,12 @@ $localGd = Join-Path $here 'GameData\WindUnifier'
 New-Item -ItemType Directory -Force -Path (Join-Path $localGd 'Plugins') | Out-Null
 Copy-Item $dll (Join-Path $localGd 'Plugins\WindUnifier.dll') -Force
 
+# Keep the in-package docs identical to the repository root (single source of truth).
+foreach ($doc in 'README.md', 'README.zh.md') {
+    $docSrc = Join-Path $here $doc
+    if (Test-Path $docSrc) { Copy-Item $docSrc (Join-Path $localGd $doc) -Force }
+}
+
 if ($Deploy) {
     $dest = Join-Path $KSP 'GameData\WindUnifier'
     New-Item -ItemType Directory -Force -Path (Join-Path $dest 'Plugins') | Out-Null

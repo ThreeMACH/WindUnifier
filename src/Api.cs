@@ -1,4 +1,4 @@
-// WindUnifier public API for other mods (0.4.1).
+// WindUnifier public API for other mods (1.4).
 // WindCore is internal, but these wrappers are part of the supported surface.
 using UnityEngine;
 
@@ -14,7 +14,7 @@ namespace WindUnifier
 
         /// <summary>
         /// Aerodynamic wind in world space for consumers (NW -> KWP -> zero, capped).
-        /// During a Nature's Fury takeover (0.4.1) this returns NF's local wind so smoke
+        /// During a Nature's Fury takeover (1.4) this returns NF's local wind so smoke
         /// and other effects follow the storm; the FAR slot deliberately reads zero then
         /// because NF applies that force itself. Check <see cref="Status"/> for the mode.
         /// </summary>
