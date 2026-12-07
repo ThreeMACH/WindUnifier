@@ -15,16 +15,16 @@ Newest first.
 
 ### Changed
 
-- NF state is polled every 0.5 s; takeover starts at vortex > 0.05 or wind > 15 m/s, and ends at vortex < 0.03 and wind < 12 m/s, so it cannot flap around the threshold.
+- NF state is polled every 0.5 s; takeover starts at vortex > 0.05 or wind > 15 m/s, and ends at vortex ≤ 0.03 and wind ≤ 12 m/s, so it cannot flap around the threshold.
 - One log line on entering and one on leaving, nothing per frame.
-- The on-screen debug HUD now shows the wind actually in effect (source, speed, direction, takeover state) instead of only the climate injection value.
+- The on-screen debug HUD now shows the wind actually in effect (source, horizontal speed, direction, visual wind, NF wind, city value) instead of only the climate injection value.
 - KWP climate injection fades linearly to zero 200 km from the vessel; beyond that NW shapes the wind itself.
 - In-cloud bonus falls back to KWP cloud cover when EVE sampling is unavailable, instead of silently doing nothing.
 
 ### Fixed
 
 - Wrong longitude conversion made KWP sample the wrong grid cell, producing local 250–300 m/s winds.
-- Removed a KWP fallback that called an interface that does not exist, which could pick the wrong wind on older KWP builds.
+- Removed a dead KWP fallback path (it referenced an interface KWP does not expose); no behaviour change.
 - One optional mod failing to resolve no longer disables the whole plugin (a single warning is logged instead).
 
 ### Behaviour change
@@ -48,7 +48,7 @@ First public release.
 - KWP climate injected into NW (`weight` 0.55).
 - KWP panel wind follows the unified wind; humidity follows cloud cover and rain.
 - In-cloud wind bonus (`eveCloudGain` 0.25).
-- Single total cap `maxTotal` (250 m/s).
+- Layered caps: background 60 m/s, total 250 m/s (`maxTotal`).
 - Public API: `IsActive` / `Status` / `UnifiedWind` / `VisualWind`.
 - MIT license, CKAN metadata.
 

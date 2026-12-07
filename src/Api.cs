@@ -13,7 +13,9 @@ namespace WindUnifier
         public static string Status { get { return WindCore.Status; } }
 
         /// <summary>
-        /// Aerodynamic wind in world space for consumers (NW -> KWP -> zero, capped).
+        /// Aerodynamic wind in world space for consumers. NW when it is ready and reporting
+        /// wind; KWP's climate wind only when NW is absent or switched off; otherwise zero
+        /// (a zero from NW is its own gating and is not filled in). Capped by maxTotal.
         /// During a Nature's Fury takeover (1.4) this returns NF's local wind so smoke
         /// and other effects follow the storm; the FAR slot deliberately reads zero then
         /// because NF applies that force itself. Check <see cref="Status"/> for the mode.

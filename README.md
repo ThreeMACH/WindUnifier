@@ -16,8 +16,8 @@ Wind Unifier merges them at runtime into a single wind shared by FAR, the KWP pa
 
 ## What you get
 
-- **One wind** — FAR's forces, the wind shown in KWP's panel, and smoke / particles using the API all read the same value.
-- **Works with mods missing** — NW if present; KWP's climate wind if not; zero if neither.
+- **One wind** — FAR's forces and the wind KWP's panel shows read the same value whenever NW is installed and on; smoke / particles using the API see it too. With NW off, the panel keeps KWP's own wind.
+- **Works with mods missing** — NW when it is on; KWP's climate wind when NW is absent or switched off; zero if neither.
 - **Never steals another mod's wind** — with no usable source it leaves FAR's wind alone.
 - **No double-counted tornadoes** — when NF reports a tornado or strong wind, NF is the only authority: FAR reads zero, while smoke still follows the storm.
 - **Stronger wind in clouds** (optional) — ×1.25 inside volumetric clouds, direction unchanged.
@@ -25,11 +25,11 @@ Wind Unifier merges them at runtime into a single wind shared by FAR, the KWP pa
 ## Install
 
 1. Install **Harmony** (HarmonyKSP on CKAN). Without it the plugin does not load.
-2. Copy the `GameData/WindUnifier` folder into `KSP/GameData/`.
+2. Copy the `WindUnifier` folder (from the zip, or `GameData/WindUnifier` in the repo) into `KSP/GameData/`.
 3. Start KSP. This line in the log means it loaded:
 
    ```
-   [WindUnifier] init: sources nw=True kwp=climate_api far=True nf=True eve=True slot=unified
+   [WindUnifier] init: sources nw=True kwp=climate_api far=True nf=True eve=True slot=unified patches=8/8
    ```
 
 4. No ModuleManager config needed.
@@ -48,13 +48,13 @@ CKAN users: search for `Wind Unifier`.
 - KWP available → KWP climate wind (Kerbin only).
 - Otherwise → zero.
 
-KWP only has **Kerbin** data; other bodies use NW alone.
+KWP only has **Kerbin** data; other bodies only get NW's wind (or zero if NW is off).
 
 **NF is not part of this chain.** Normally it only affects visuals; only a tornado or a strong local wind puts NF in charge — see below.
 
 ## Tornado takeover (new in 1.4)
 
-Wind Unifier checks NF's state every 0.5 s. When NF is still publishing data, will push the craft, and either of these is true, NF takes over:
+In flight, Wind Unifier checks NF every 0.5 s. NF takes over when it is still publishing data and pushing the craft, and either of these is true:
 
 - vortex nearby: `VortexProx > 0.05`, or
 - strong wind: `WindNow > 15 m/s`
@@ -63,7 +63,7 @@ While NF owns the wind:
 
 - **FAR reads zero** — NF already applies its own force; letting FAR see the wind too would double it.
 - **The API returns NF's wind** — smoke, particles and other mods see the storm, magnitude capped by `maxTotal`.
-- Once the storm passes (vortex < 0.03 and wind < 12 m/s) the takeover ends and FAR gets its original wind back.
+- Once the storm passes (vortex ≤ 0.03 and wind ≤ 12 m/s) the takeover ends and FAR gets its original wind back.
 
 To disable: set `nfTakeoverK` to `0` in the cfg (the 0.4.0 behaviour).
 No takeover when NF has `windPhysics` off; Wind Unifier never changes NF's settings.
@@ -76,7 +76,7 @@ No takeover when NF has `windPhysics` off; Wind Unifier never changes NF's setti
 | NW + FAR | NW | KWP panel / humidity patches skipped |
 | KWP + FAR, no NW | KWP climate wind (Kerbin) | Main setup without NW |
 | FAR only | FAR's original wind | No takeover at all |
-| NW installed but weather off, no KWP | FAR's original wind (zero if none) | API returns zero, FAR slot untouched |
+| NW installed but weather off, no KWP | FAR's original wind (zero if none) | At startup: API returns zero, FAR slot untouched |
 | NF only, normal weather | FAR's original wind | NF keeps its own forces |
 | NF only, tornado / strong wind | NF's wind | FAR reads zero, no double count |
 | `enabled = false` | Restored | Plugin steps aside |
@@ -120,8 +120,10 @@ Look for lines starting with `[WindUnifier]` in `KSP.log`:
 
 - KWP is a **climatology** (month / season averages), not live weather; it provides the regional tendency, NW provides day-to-day variation.
 - KWP has Kerbin data only; other bodies have no climate wind.
+- The KWP panel and humidity patches only run while NW is ready (installed and on); with NW off the panel keeps KWP's own values.
 - NF tornadoes do not enter FAR aerodynamics — the craft is pushed by NF's direct forces.
 - The takeover uses NF's wind at the **active vessel**; other loaded vessels see the same storm wind.
+- If NW is switched off mid-flight and KWP is not installed, the FAR slot is not restored automatically: FAR reads zero until another mod sets the slot or a source returns. Starting with NW off is handled correctly.
 - No in-game UI; edit the cfg and restart.
 
 ## Uninstall / rollback

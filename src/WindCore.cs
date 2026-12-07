@@ -54,7 +54,7 @@ namespace WindUnifier
         private static MethodInfo kwpWx3dClimo;
         private static MethodInfo kwpWx3dPoint;
 
-        // 0.4.0 wind-source fallback: KWP's public climate API (preferred) and the
+        // KWP wind-source fallback: public climate API (preferred) and the
         // legacy climate_data.getWind entry point kept for older KWP builds.
         private static Type kwpClimateApi;
         private static MethodInfo kwpApiU;
@@ -1028,6 +1028,11 @@ namespace WindUnifier
         private static void CheckSlot()
         {
             if (!Active || !Cfg.enabled) return;
+            // Known gap, documented in README/TECHNICAL: if a source disappears *after* a
+            // takeover (e.g. NW weather switched off mid-flight with no KWP), the slot is
+            // left pointing at UnifiedWind instead of being restored, so FAR reads zero
+            // until a source returns or the game restarts. The slot is only repaired while
+            // a source exists, which keeps NW/KWP initialisation from flapping it.
             if (!HasWindSource() && !nfTakeover) return;
             if (farWindField == null) return;
             try
@@ -1076,8 +1081,8 @@ namespace WindUnifier
             return 1f + Cfg.eveCloudGain * Mathf.Clamp01(lastCloudCover);
         }
 
-        // EVE cloud textures are GPU-only (isReadable=false), so SampleCoverage always throws.
-        // Use the read-only layer altitude band + KWP climatological cloud cover instead.
+        // EVE cloud textures are GPU-only (isReadable=false), so direct coverage sampling is
+        // not possible; use the read-only layer altitude band, and fall back to KWP cover.
         private static bool SampleEveBand(Vector3 pos, out bool inBand)
         {
             inBand = false;
@@ -1291,7 +1296,7 @@ namespace WindUnifier
                 cityPos = v.CoMD;
                 CitySpeed = speed;
                 Status = "ok " + speed.ToString("F1") + "m/s " + deg.ToString("F0") + "deg";
-                if (!loggedOk) { loggedOk = true; Debug.Log("[WindUnifier] climate injection ok: " + Status + " @" + v.mainBody.bodyName); }
+                if (!loggedOk) { loggedOk = true; Debug.Log("[WindUnifier] climate injection ok: " + speed.ToString("F1") + "m/s " + deg.ToString("F0") + "deg @" + v.mainBody.bodyName); }
             }
             catch (Exception e)
             {

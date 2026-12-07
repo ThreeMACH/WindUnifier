@@ -2,7 +2,7 @@
   "spec_version": "v1.4",
   "identifier": "WindUnifier",
   "name": "Wind Unifier",
-  "abstract": "One unified wind for FAR, NaturalWeather and Kerbal Weather Project, with a safe fallback chain that never zeroes another mod's wind.",
+  "abstract": "One unified wind for FAR, NaturalWeather, Kerbal Weather Project and Nature's Fury, with a safe fallback chain that leaves another mod's wind alone when no source is installed.",
   "author": "ThreeMACH, DeepSeek V4.1 Flash",
   "license": "MIT",
   "release_status": "stable",
