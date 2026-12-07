@@ -124,3 +124,17 @@ enabled && Active ?
 - `WindNow > 15` 会把普通强风也当成接管条件（这是有意的；靠 12 m/s 退出阈值防抖）。
 - 接管用**当前飞船**位置的风；其他在飞飞船会看到同一份风暴风。
 - 极地（东向退化）时 `EnuBasis` 返回零东/北向量，只剩 up；平时用 0.01° 有限差分求东/北基。纬度换算统一用**度**，不要再乘 `180/π`。
+
+## 13. 公共 API（其他 mod 用）
+
+```csharp
+using WindUnifier;
+
+bool active = API.IsActive;
+string status = API.Status;
+Vector3 aero   = API.UnifiedWind(body, part, position);  // 气动风：NW → KWP；接管时是 NF 的风
+Vector3 visual = API.VisualWind(body, part, position);   // 视觉风：取统一风与 NF 风中较大的
+```
+
+- `Status` 以 `nf-takeover` 开头表示当前由 NF 接管。
+- **别把 `VisualWind()` 喂给 FAR 或任何气动力**：NF 已经自己施力，再用一次就是双算。
