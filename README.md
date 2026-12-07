@@ -1,14 +1,16 @@
 # Wind Unifier 1.4
 
-[中文说明](README.zh.md) · [更新日志](CHANGELOG.md)
+[中文说明](README.zh.md) · [Changelog](https://github.com/ThreeMACH/WindUnifier/blob/main/CHANGELOG.md)
 
 **One shared wind for FAR, NaturalWeather, Kerbal Weather Project and Nature's Fury — so the weather mods stop fighting.**
+
+FAR = Ferram Aerospace Research; NW = NaturalWeather; KWP = Kerbal Weather Project; NF = Nature's Fury.
 
 ## The problem
 
 Install a few weather / aero mods together and the wind disagrees with itself:
 
-- FAR makes the aircraft feel one wind, the weather panel shows another;
+- FAR makes the aircraft feel one wind; the weather panel shows another;
 - NW and KWP each blow their own;
 - NF already pushes the craft in a tornado, then FAR pushes it again — double force;
 - some combinations zero the wind when one mod is missing.
@@ -26,12 +28,12 @@ It never edits another mod's files — delete it and everything is back to norma
 
 If NW is on but reports no wind (landed, too high, wrong body), the result is zero — KWP is not used to fill in, so a wind you switched off in NW stays off.
 
-**NF is not part of that order.** Normally it only drives visuals. During a tornado or strong local wind NF takes over:
+**NF is not part of that order.** Normally it only drives visuals. During a tornado or strong local wind, NF takes over:
 
 - FAR reads zero — NF applies its own force, so it is not counted twice;
 - smoke and particles see NF's wind.
 
-The takeover ends when the storm passes and FAR gets its original wind back.
+The takeover ends when the storm passes, and FAR gets its original wind back.
 
 **It does not steal another mod's wind.** When no usable source exists, Wind Unifier leaves FAR's wind alone.
 
@@ -42,7 +44,8 @@ The takeover ends when the storm passes and FAR gets its original wind back.
 | NW + KWP + FAR | NW; KWP when NW is off |
 | KWP + FAR, no NW | KWP climate wind |
 | FAR only | FAR's original wind |
-| NF tornado / strong wind | NF's wind |
+
+During an NF tornado or strong wind, the aircraft feels NF's wind.
 
 ## Install
 
@@ -52,7 +55,7 @@ The takeover ends when the storm passes and FAR gets its original wind back.
 
 ## Settings
 
-`GameData/WindUnifier/WindUnifier.cfg`, restart after editing. Usually you do not need to change anything.
+Edit `GameData/WindUnifier/WindUnifier.cfg`, then restart the game. Usually you do not need to change anything.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -62,7 +65,7 @@ The takeover ends when the storm passes and FAR gets its original wind back.
 | `maxTotal` | 250 | Total wind cap, m/s (0 = no cap) |
 | `nfTakeoverK` | 1 | Tornado takeover (0 = off) |
 
-The other two (`onlyKerbin`, `debugHud`) are documented in `TECHNICAL.md`.
+The other two (`onlyKerbin`, `debugHud`) are documented in [TECHNICAL.md](https://github.com/ThreeMACH/WindUnifier/blob/main/TECHNICAL.md) (Chinese).
 
 ## Uninstall
 
@@ -70,6 +73,6 @@ Delete `GameData/WindUnifier/` and restart.
 
 ## Notes
 
-Implementation, logs and the public API: `TECHNICAL.md` (not needed to play).
+Implementation, logs and the public API: [TECHNICAL.md](https://github.com/ThreeMACH/WindUnifier/blob/main/TECHNICAL.md) (not needed to play).
 
-Developed by ThreeMACH. Implementation, testing and documentation assisted by DeepSeek V4.1 Flash.
+Developed by ThreeMACH, with implementation, testing and documentation assistance from DeepSeek V4.1 Flash.
