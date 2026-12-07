@@ -1,5 +1,7 @@
 # Wind Unifier 1.4
 
+[English](README.md) · [更新日志](CHANGELOG.zh.md)
+
 **让 FAR、NaturalWeather、Kerbal Weather Project、Nature's Fury 的风不再互相打架。**
 
 ## 它解决什么问题

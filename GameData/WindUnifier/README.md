@@ -1,5 +1,7 @@
 # Wind Unifier 1.4
 
+[中文说明](README.zh.md) · [更新日志](CHANGELOG.md)
+
 **One shared wind for FAR, NaturalWeather, Kerbal Weather Project and Nature's Fury — so the weather mods stop fighting.**
 
 ## The problem
