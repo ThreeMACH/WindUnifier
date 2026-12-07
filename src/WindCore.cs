@@ -524,14 +524,16 @@ namespace WindUnifier
         // -------------------------------------------------------------- wind
 
         /// <summary>
-        /// Aerodynamic unified wind. Source chain (0.4.0):
+        /// Aerodynamic unified wind. Source chain:
         /// <list type="number">
         /// <item>NaturalWeather's local weather (dynamic, preferred).</item>
-        /// <item>KWP climatological wind (fallback when NW is absent/zero).</item>
+        /// <item>If NW is not ready (absent, or its weather switch off): KWP climatological wind.
+        /// NW ready but reporting zero is its own gating (e.g. landed / too high) and stays zero.</item>
         /// <item>Zero — Nature's Fury is deliberately NOT mixed in here; NF applies its
         /// own tornado forces through <c>windPhysics</c>, so adding it to FAR would double-count.</item>
         /// </list>
-        /// A zero result is returned only when no source produces wind; the FAR slot is
+        /// A zero result is returned when no source produces wind, or when NW is ready and
+        /// reports zero (KWP is not used to override NW's own gating). The FAR slot is
         /// never forced to this function unless <see cref="HasWindSource"/> is true.
         /// 1.4: while <see cref="nfTakeover"/> is on, NF is the only authority — this
         /// method returns NF's local wind for consumers, and the FAR slot is pointed at
