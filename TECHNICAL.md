@@ -6,7 +6,7 @@
 
 - 纯运行时方案：Harmony 2.x 补丁 + 反射读写，**不改任何第三方 mod 的文件**。
 - 必需 Harmony（HarmonyKSP）；缺少 Harmony 时插件不加载。
-- 无 ModuleManager 配置，无持久化状态。
+- 本插件自身无 ModuleManager 配置（前置 mod 可能另行需要）；无持久化状态。
 - 入口：`WindUnifierAddon`（KSPAddon），`WindCore.Init()` 解析目标、打补丁、必要时接管 FAR 风槽。
 
 ## 2. 补丁点

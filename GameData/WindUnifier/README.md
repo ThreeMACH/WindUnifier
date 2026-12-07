@@ -53,8 +53,6 @@ During an NF tornado or strong wind, the aircraft feels NF's wind.
 2. Put the `WindUnifier` folder into `KSP/GameData/`.
 3. Start the game; `[WindUnifier] init` in the log means it loaded.
 
-No ModuleManager needed. On CKAN, search for `Wind Unifier`.
-
 ## Settings
 
 Edit `GameData/WindUnifier/WindUnifier.cfg`, then restart the game. Usually you do not need to change anything.
