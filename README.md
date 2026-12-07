@@ -50,8 +50,6 @@ The takeover ends when the storm passes and FAR gets its original wind back.
 2. Put the `WindUnifier` folder into `KSP/GameData/`.
 3. Start the game; `[WindUnifier] init` in the log means it loaded.
 
-No ModuleManager needed. On CKAN, search for `Wind Unifier`.
-
 ## Settings
 
 `GameData/WindUnifier/WindUnifier.cfg`, restart after editing. Usually you do not need to change anything.
