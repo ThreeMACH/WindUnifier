@@ -50,8 +50,6 @@ NW 开着但当前没风（着陆、超高、天体条件）时就是 0，不会
 2. 把 `WindUnifier` 文件夹放进 `KSP/GameData/`。
 3. 启动游戏，日志里出现 `[WindUnifier] init` 就说明加载成功。
 
-不需要 ModuleManager；CKAN 搜 `Wind Unifier`。
-
 ## 设置
 
 `GameData/WindUnifier/WindUnifier.cfg`，改完重启游戏。一般不用动。
